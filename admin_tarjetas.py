@@ -24,7 +24,7 @@ def panel():
     if not destino:
         st.error("No se pudo identificar el dominio autorizado de Topo Partidos.")
         return
-    prueba = destino == "elo-futbol-dev.streamlit.app"
+    una_tarjeta = destino == "elo-futbol-dev.streamlit.app"
 
     with closing(get_connection()) as conn:
         cur = conn.cursor()
@@ -40,7 +40,10 @@ def panel():
     if fuente:
         try:
             lector, tarjetas = leer_plancha(fuente.getvalue())
-            if prueba:
+            if not una_tarjeta:
+                una_tarjeta = st.radio("Cantidad a emitir", ("Una tarjeta", "Toda la plancha"),
+                                       horizontal=True) == "Una tarjeta"
+            if una_tarjeta:
                 nombres_tarjeta = [t.nombre for t in tarjetas]
                 default = nombres_tarjeta.index("FIDO") if "FIDO" in nombres_tarjeta else 0
                 elegido = st.selectbox("Jugador para la prueba", nombres_tarjeta, index=default)
@@ -69,7 +72,7 @@ def panel():
                 reemplazar = st.checkbox(f"Anular los {len(vigentes)} QR vigentes de esta tanda y emitir otros")
             if st.button("Emitir y preparar para imprimir", disabled=bool(vigentes and not reemplazar)):
                 def render(tokens):
-                    if prueba:
+                    if una_tarjeta:
                         return generar_muestra(lector, tarjetas[0], tokens[ids[elegido]], destino)
                     return generar_plancha(lector, tarjetas, {n: tokens[i] for n, i in ids.items()}, destino)
 
@@ -83,15 +86,15 @@ def panel():
                 except Exception:
                     st.error("No se pudo generar la tanda completa. Revisá la conexión y la plancha.")
                 else:
-                    st.session_state[PDF_STATE] = (pdf, vence, set(ids.values()))
+                    st.session_state[PDF_STATE] = (pdf, vence, set(ids.values()), una_tarjeta)
                     st.rerun()
 
     if PDF_STATE in st.session_state:
-        pdf, vence, _ = st.session_state[PDF_STATE]
+        pdf, vence, _, muestra = st.session_state[PDF_STATE]
         fecha = datetime.fromtimestamp(vence, timezone.utc).strftime("%d/%m/%Y")
-        filename = "Futbol-126-Prueba-QR.pdf" if prueba else "Futbol-126-Tarjetas-QR-A3.pdf"
+        filename = "Futbol-126-Prueba-QR.pdf" if muestra else "Futbol-126-Tarjetas-QR-A3.pdf"
         st.download_button("Descargar PDF con QR", pdf, filename, mime="application/pdf")
-        impresion = "Imprimí al 100 %." if prueba else "Imprimí al 100 % con giro por borde largo."
+        impresion = "Imprimí al 100 %." if muestra else "Imprimí al 100 % con giro por borde largo."
         st.caption(f"Vencimiento: {fecha} UTC. {impresion}")
 
     if activos:
