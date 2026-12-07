@@ -17,6 +17,10 @@ from remember import (
 from pathlib import Path
 import base64
 import extra_streamlit_components as stx  # para cookies
+from accesos_qr import (
+    QR_PARAM, QR_SESSION, autenticar_tarjeta, destino_qr, ensure_table as ensure_qr_table,
+    jugador_de_tarjeta,
+)
 
 # === NUEVO: nombre y logo de la app ===
 ICON_PATH = Path(__file__).with_name("assets").joinpath("topologobaja.png")
@@ -87,8 +91,34 @@ def _hero_logo_login(width_px: int = 200, opacity: float = 0.95):
 if not st.session_state.get("_startup_ready"):
     ensure_admin_user()
     ensure_tables()
+    ensure_qr_table()
     st.session_state["_startup_ready"] = True
-if "user" not in st.session_state:
+
+qr_recibido = QR_PARAM in st.query_params
+if qr_recibido:
+    codigos = st.query_params.get_all(QR_PARAM)
+    del st.query_params[QR_PARAM]
+    if "user" in st.session_state:
+        st.info("Para entrar con otra tarjeta, cerrá sesión y volvé a escanearla.")
+    else:
+        sesion = autenticar_tarjeta(codigos[0], destino_qr(st.context.headers)) if len(codigos) == 1 else None
+        if sesion:
+            clear_url_token()
+            st.session_state[QR_SESSION] = sesion
+            st.session_state.jugador_page = "menu"
+        else:
+            st.warning("El QR no está vigente. Podés ingresar con tu usuario y contraseña.")
+
+if QR_SESSION in st.session_state:
+    jugador_qr = jugador_de_tarjeta(st.session_state[QR_SESSION], destino_qr(st.context.headers))
+    if jugador_qr:
+        st.session_state.user = jugador_qr
+    else:
+        for key in (QR_SESSION, "user", "jugador_page", "flash"):
+            st.session_state.pop(key, None)
+        st.info("Terminó el acceso por tarjeta. Volvé a escanearla si sigue vigente.")
+
+if "user" not in st.session_state and not qr_recibido:
     url_token = current_token_in_url()
 
     if url_token:
@@ -156,7 +186,7 @@ with col_btn:
                     clear_token_cookie()  # limpiamos la cookie
 
                     for k in list(st.session_state.keys()):
-                        if k in ("user", "admin_page", "jugador_page", "flash"):
+                        if k in ("user", "admin_page", "jugador_page", "flash", QR_SESSION, "tarjetas_qr_pdf"):
                             del st.session_state[k]
                     st.rerun()
                 # Opcionales:
@@ -175,7 +205,7 @@ with col_btn:
                     clear_token_cookie()  # limpiamos la cookie
 
                     for k in list(st.session_state.keys()):
-                        if k in ("user", "admin_page", "jugador_page", "flash"):
+                        if k in ("user", "admin_page", "jugador_page", "flash", QR_SESSION, "tarjetas_qr_pdf"):
                             del st.session_state[k]
                     st.rerun()
                 if user.get("rol") == "jugador":
@@ -277,6 +307,9 @@ else:
             if st.button("9️⃣ Estadísticas globales 📊", key="btn_admin_global_stats"):
                 st.session_state.admin_page = "estadisticas_globales"
                 st.rerun()
+            if st.button("Tarjetas con acceso QR"):
+                st.session_state.admin_page = "tarjetas_qr"
+                st.rerun()
 
         elif st.session_state.admin_page == "jugadores":
             import jugadores
@@ -305,6 +338,9 @@ else:
         elif st.session_state.admin_page == "estadisticas_globales":
             import admin_stats
             admin_stats.panel_estadisticas_globales()
+        elif st.session_state.admin_page == "tarjetas_qr":
+            import admin_tarjetas
+            admin_tarjetas.panel()
 
     # ==================================================
     # PANEL JUGADOR
@@ -322,7 +358,13 @@ else:
         elif st.session_state.jugador_page == "stats":
             jugador_panel.panel_mis_estadisticas(user)
         elif st.session_state.jugador_page == "perfil":
-            jugador_panel.panel_mi_perfil(user)
+            if QR_SESSION in st.session_state:
+                st.info("Para editar tu perfil, ingresá con tu usuario y contraseña.")
+                if st.button("Volver al menú"):
+                    st.session_state.jugador_page = "menu"
+                    st.rerun()
+            else:
+                jugador_panel.panel_mi_perfil(user)
         elif st.session_state.jugador_page == "info_topo":
             jugador_panel.panel_info_topo(user)
         else:
